@@ -143,15 +143,21 @@
     lastBack = now;
     history.back();
   }, 300);
-  // 7) Skjul reklame (promoterte innlegg og trender)
+  // 7) Skjul reklame (promoterte innlegg, kort-annonser, betalte samarbeid, trender, varsler)
   const PROMOTED_PATH = 'M19.498 3h-15c-1.381 0-2.5 1.12-2.5 2.5v13c0 1.38 1.119 2.5 2.5 2.5h15c1.381 0 2.5-1.12 2.5-2.5v-13c0-1.38-1.119-2.5-2.5-2.5zm-3.502 12h-2v-3.59l-5.293 5.3-1.414-1.42L12.581 10H8.996V8h7v7z';
+  const AD_NOTIFICATION_PATH = 'M18.766 2H7.323l-4.8 12h5.324l';
   const ITEM = '[data-testid="cellInnerDiv"], li[data-index]';
+  // "Annonse fra nettside.no" står på lenkekort i annonser (engelsk, norsk, svensk, dansk, tysk)
+  const AD_FROM = new RegExp('^(?:' + ['Ad from', 'Annonse fra', 'Annons från', 'Annonce fra', 'Anzeige von']
+    .join('|') + ') \\S+\\.\\S+$');
+
   const adStyle = document.createElement('style');
   adStyle.textContent = `
     .xstopp-ad { height: 1px !important; min-height: 1px !important; overflow: hidden !important; }
     .xstopp-ad > * { display: none !important; }
-    [data-testid="trend"]:has(path[d="${PROMOTED_PATH}"]),
-    [data-navigation-stop]:has([data-icon="icon-promoted-square-fill"]) { display: none !important; }
+    [data-testid="trend"]:has(path[d="${PROMOTED_PATH}"]) { display: none !important; }
+    main + aside > div > div > section [data-navigation-stop]:has([data-icon="icon-promoted-square-fill"]) { display: none !important; }
+    [role="dialog"] div:has(> a[href^="https://apps.apple.com/app/apple-store/id333903271"]) { display: none !important; }
   `;
   const addAdStyle = () => {
     const root = document.head || document.documentElement;
@@ -177,14 +183,22 @@
   }
 
   function isAd(article) {
-    if (article.closest('[data-testid="placementTracking"]') ||
-        article.querySelector('[data-testid="placementTracking"]')) return true;
+    // Gammel layout: hele innlegget ligger inni annonse-sporingen.
+    // (Bare closest: videospillere i vanlige innlegg bruker samme merke inni seg.)
+    if (article.closest('[data-testid="placementTracking"]')) return true;
     const body = article.querySelector(':scope > article') || article;
     // "Annonse"-merket er en lenke til profilen rett ved siden av ...-knappen
     const disclosure = body.querySelector('a[href]:has(+ button use[href="#icon-more-dots-hor"])');
     if (disclosure && /^\/[A-Za-z0-9_]{1,20}$/.test(disclosure.getAttribute('href') || '')) return true;
+    // Lenkekort med "Annonse fra nettside"
+    for (const label of body.querySelectorAll('a[href][target="_blank"] div:not(:has(div))')) {
+      if (label.closest('[data-slot="embedded-tweet-frame"]')) continue;
+      if (AD_FROM.test(label.textContent.trim())) return true;
+    }
     // Betalt «boost»
     if (body.querySelector(':scope > :is(span, button) [data-icon="icon-rocket"]')) return true;
+    // Betalt samarbeid (merket med X sin regel-lenke for sponsing)
+    if (body.querySelector('a[href^="https://help.x.com/"][href$="/rules-and-policies/paid-partnerships-policy"]:has([data-icon="icon-promoted-square-fill"])')) return true;
     try { return promotedInReact(article); } catch (e) { return false; }
   }
 
@@ -194,6 +208,14 @@
       const item = article.closest(ITEM);
       if (!item) continue;
       item.classList.toggle('xstopp-ad', isAd(article));
+    }
+    // Reklame i varsler
+    for (const note of document.querySelectorAll('[data-testid="notification"]')) {
+      const item = note.closest(ITEM);
+      if (!item) continue;
+      const path = note.querySelector('svg path');
+      const d = path ? path.getAttribute('d') || '' : '';
+      item.classList.toggle('xstopp-ad', d.startsWith(AD_NOTIFICATION_PATH));
     }
   }
 
