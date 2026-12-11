@@ -20,7 +20,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: no.andreas.xstopp
-        MARKETING_VERSION: "1.0"
+        MARKETING_VERSION: "1.1"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -40,4 +40,5 @@ targets:
         NSPhotoLibraryUsageDescription: For å velge bilder og video du vil poste.
         NSPhotoLibraryAddUsageDescription: For å lagre bilder og video fra X.
         ITSAppUsesNonExemptEncryption: false
+        CADisableMinimumFrameDurationOnPhone: true # 120 Hz på ProMotion-skjermer
     scheme: {}

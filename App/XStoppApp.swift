@@ -8,6 +8,7 @@ struct XStoppApp: App {
         WindowGroup {
             WebContainer()
                 .ignoresSafeArea()
+                .statusBarHidden(true) // ingen klokke/batteri-linje øverst
         }
     }
 }
@@ -20,8 +21,29 @@ struct WebContainer: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: WebViewController, context: Context) {}
 }
 
-final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+/// Nettleser som lar X-toppen gå helt opp til kanten, på linje med Dynamic Island.
+/// Toppen av «trygg sone» settes til 0, resten (bunnlinjen, sidene) beholdes.
+final class FullScreenWebView: WKWebView {
+    override var safeAreaInsets: UIEdgeInsets {
+        let insets = super.safeAreaInsets
+        return UIEdgeInsets(top: 0, left: insets.left, bottom: insets.bottom, right: insets.right)
+    }
+}
+
+final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate {
     private var webView: WKWebView!
+    private static let zoomKey = "pageZoom"
+
+    /// Lagret sidestørrelse (1.0 = 100 %)
+    private var zoom: CGFloat {
+        get {
+            let value = UserDefaults.standard.double(forKey: Self.zoomKey)
+            return value == 0 ? 1.0 : CGFloat(value)
+        }
+        set { UserDefaults.standard.set(Double(newValue), forKey: Self.zoomKey) }
+    }
+
+    override var prefersStatusBarHidden: Bool { true }
     private var themeObservation: NSKeyValueObservation?
     private let homeURL = URL(string: "https://x.com/home")!
 
@@ -49,7 +71,9 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             config.userContentController.addUserScript(script)
         }
 
-        webView = WKWebView(frame: .zero, configuration: config)
+        webView = FullScreenWebView(frame: .zero, configuration: config)
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.pageZoom = zoom
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
@@ -59,13 +83,19 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         view.addSubview(webView)
 
         NSLayoutConstraint.activate([
-            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            webView.topAnchor.constraint(equalTo: view.topAnchor),
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
-        // Farge bak statuslinjen følger X sitt tema (lyst/mørkt)
+        // Trykk med tre fingre for å endre sidestørrelse
+        let tap = UITapGestureRecognizer(target: self, action: #selector(showZoomMenu))
+        tap.numberOfTouchesRequired = 3
+        tap.delegate = self
+        webView.addGestureRecognizer(tap)
+
+        // Bakgrunnsfargen følger X sitt tema (lyst/mørkt)
         themeObservation = webView.observe(\.themeColor, options: [.initial, .new]) { [weak self] webView, _ in
             guard let self else { return }
             let color = webView.themeColor ?? webView.underPageBackgroundColor ?? .systemBackground
@@ -74,6 +104,51 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         }
 
         webView.load(URLRequest(url: homeURL))
+    }
+
+    // MARK: - Sidestørrelse
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+
+    @objc private func showZoomMenu() {
+        guard presentedViewController == nil else { return }
+        let percent = Int((zoom * 100).rounded())
+        let sheet = UIAlertController(title: "Sidestørrelse: \(percent) %",
+                                      message: "Trykk med tre fingre for å åpne denne menyen igjen.",
+                                      preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "Større", style: .default) { [weak self] _ in
+            self?.changeZoom(by: 0.1)
+        })
+        sheet.addAction(UIAlertAction(title: "Mindre", style: .default) { [weak self] _ in
+            self?.changeZoom(by: -0.1)
+        })
+        sheet.addAction(UIAlertAction(title: "Tilbakestill (100 %)", style: .default) { [weak self] _ in
+            self?.setZoom(1.0)
+        })
+        sheet.addAction(UIAlertAction(title: "Ferdig", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
+        }
+        present(sheet, animated: true)
+    }
+
+    /// Endrer størrelsen og åpner menyen igjen, så man kan trykke flere ganger på rad
+    private func changeZoom(by step: CGFloat) {
+        setZoom(zoom + step)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            self?.showZoomMenu()
+        }
+    }
+
+    private func setZoom(_ value: CGFloat) {
+        let rounded = (value * 10).rounded() / 10
+        let clamped = min(max(rounded, 0.5), 2.0)
+        zoom = clamped
+        webView.pageZoom = clamped
     }
 
     private static func isDark(_ color: UIColor) -> Bool {
