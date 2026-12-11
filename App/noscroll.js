@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X: Ingen videoscrolling og reklame
-// @description  Se én video på X uten å kunne sveipe/scrolle videre til neste. Videoen går i loop i stedet for å hoppe til neste. Skjuler også reklame.
-// @version      1.2
+// @description  Se én video på X uten å kunne sveipe/scrolle videre til neste. Videoen går i loop i stedet for å hoppe til neste. Skjuler også reklame, og gjemmer menyer og knapper ved scrolling.
+// @version      1.3
 // @match        https://x.com/*
 // @match        https://mobile.x.com/*
 // @match        https://twitter.com/*
@@ -203,6 +203,7 @@
   }
 
   function scanAds() {
+    try { markChrome(); } catch (e) {}
     for (const article of document.querySelectorAll('article')) {
       if (article.parentElement && article.parentElement.closest('article')) continue; // sitat inni et innlegg
       const item = article.closest(ITEM);
@@ -218,6 +219,92 @@
       item.classList.toggle('xstopp-ad', d.startsWith(AD_NOTIFICATION_PATH));
     }
   }
+
+  // 8) Bunnmeny, skriveknapp og «nye innlegg»-boblen gjemmes ved scrolling nedover (som toppmenyen)
+  const CHROME_BOTTOM = [
+    'nav:has(> div > a[href="/home"], > div svg:is([data-icon="icon-home"], [data-icon="icon-home-fill"]))',
+    '[data-testid="BottomBar"]',
+    'button[data-compose-fab="true"]',
+    '[data-testid="FloatingActionButtons_Tweet_Button"]',
+  ].join(', ');
+  const CHROME_TOP = [
+    'main [role="status"]:has(button[aria-keyshortcuts="."])',
+    '[data-testid="pillLabel"]',
+  ].join(', ');
+  const chromeStyle = document.createElement('style');
+  chromeStyle.textContent = `
+    .xstopp-chrome-bottom, .xstopp-chrome-top {
+      transition: transform 0.25s ease, opacity 0.25s ease !important;
+    }
+    html.xstopp-chrome-hidden .xstopp-chrome-bottom {
+      transform: translateY(calc(100% + 60px)) !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+    html.xstopp-chrome-hidden .xstopp-chrome-top {
+      transform: translateY(-200%) !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+  `;
+  const addChromeStyle = () => {
+    const root = document.head || document.documentElement;
+    if (root) root.appendChild(chromeStyle);
+    return !!root;
+  };
+  if (!addChromeStyle()) {
+    const mo3 = new MutationObserver(() => { if (addChromeStyle()) mo3.disconnect(); });
+    mo3.observe(document, { childList: true, subtree: true });
+  }
+
+  // Flytt den nærmeste faste «holderen» (så bakgrunnen blir med), men aldri en stor container
+  function chromeTarget(el) {
+    let target = el;
+    for (let p = el, i = 0; p && p !== document.body && i < 6; p = p.parentElement, i++) {
+      const pos = getComputedStyle(p).position;
+      if (pos === 'fixed' || pos === 'sticky') {
+        if (p.offsetHeight < window.innerHeight * 0.4) target = p;
+        break;
+      }
+    }
+    return target;
+  }
+
+  function markChrome() {
+    for (const el of document.querySelectorAll(CHROME_BOTTOM)) chromeTarget(el).classList.add('xstopp-chrome-bottom');
+    for (const el of document.querySelectorAll(CHROME_TOP)) el.classList.add('xstopp-chrome-top');
+  }
+
+  function setChromeHidden(hidden) {
+    document.documentElement.classList.toggle('xstopp-chrome-hidden', hidden);
+  }
+
+  // Retning på scrollingen: litt «dødsone» så det ikke blinker ved små bevegelser
+  const lastScroll = new WeakMap();
+  let travel = 0;
+  document.addEventListener('scroll', (e) => {
+    const el = e.target === document ? (document.scrollingElement || document.documentElement) : e.target;
+    if (!(el instanceof Element) || el.clientHeight < window.innerHeight * 0.5) return; // ignorer små rammer
+    const y = el.scrollTop;
+    const last = lastScroll.has(el) ? lastScroll.get(el) : y;
+    lastScroll.set(el, y);
+    const delta = y - last;
+    if (delta === 0) return;
+    if (y < 60) { travel = 0; setChromeHidden(false); return; }
+    travel = (Math.sign(delta) === Math.sign(travel)) ? travel + delta : delta;
+    if (travel > 12) setChromeHidden(true);
+    else if (travel < -12) setChromeHidden(false);
+  }, { capture: true, passive: true });
+
+  // Vis alt igjen når man bytter side, eller når videofeeden åpnes
+  let lastPath = location.pathname;
+  setInterval(() => {
+    if (location.pathname !== lastPath) {
+      lastPath = location.pathname;
+      travel = 0;
+      setChromeHidden(false);
+    }
+  }, 300);
 
   let adTimer = null;
   const scheduleScan = () => {
