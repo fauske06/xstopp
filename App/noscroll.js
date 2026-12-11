@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X: Ingen videoscrolling
 // @description  Se én video på X uten å kunne sveipe/scrolle videre til neste. Videoen går i loop i stedet for å hoppe til neste.
-// @version      1.0
+// @version      1.1
 // @match        https://x.com/*
 // @match        https://mobile.x.com/*
 // @match        https://twitter.com/*
@@ -28,6 +28,7 @@
     [data-testid="vss-scroll-view"] {
       overflow-y: hidden !important;
       overscroll-behavior: none !important;
+      touch-action: pan-x pinch-zoom !important;
     }
   `;
   // Ved document-start finnes ikke <html> alltid ennå, så vent på den
@@ -64,13 +65,13 @@
     if (t) { startX = t.clientX; startY = t.clientY; }
   }, { capture: true, passive: true });
 
-  window.addEventListener('touchmove', (e) => {
+  function onTouchMove(e) {
     const t = e.touches[0];
     if (!t || e.touches.length > 1) return; // la zoom med to fingre være
     const dx = Math.abs(t.clientX - startX);
     const dy = Math.abs(t.clientY - startY);
     if (dy > dx && inVideoFeed(e.target)) block(e);
-  }, { capture: true, passive: false });
+  }
 
   // Noen sveip styres med pointer-hendelser i stedet for touch
   let pStartX = 0, pStartY = 0;
@@ -86,9 +87,25 @@
   }, { capture: true, passive: true });
 
   // 3) Blokker scrollhjul/styreflate (PC/Mac)
-  window.addEventListener('wheel', (e) => {
+  function onWheel(e) {
     if (Math.abs(e.deltaY) >= Math.abs(e.deltaX) && inVideoFeed(e.target)) block(e);
-  }, { capture: true, passive: false });
+  }
+
+  // Lyttere som kan stoppe scrolling gjør resten av X tregere å scrolle i.
+  // Derfor kobles de bare på mens videofeeden faktisk er åpen.
+  const BLOCK_OPTS = { capture: true, passive: false };
+  let blocking = false;
+  function updateBlocking() {
+    const open = onViewerRoute() || !!document.querySelector(PAGER);
+    if (open === blocking) return;
+    blocking = open;
+    const fn = open ? 'addEventListener' : 'removeEventListener';
+    window[fn]('touchmove', onTouchMove, BLOCK_OPTS);
+    window[fn]('wheel', onWheel, BLOCK_OPTS);
+  }
+  setInterval(updateBlocking, 250);
+  window.addEventListener('pointerdown', updateBlocking, { capture: true, passive: true });
+  window.addEventListener('popstate', updateBlocking);
 
   // 4) Blokker piltaster, j/k, Page Up/Down og mellomrom i feeden
   window.addEventListener('keydown', (e) => {
