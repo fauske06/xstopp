@@ -1,0 +1,51 @@
+name: Bygg XStopp
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer XcodeGen
+        run: brew install xcodegen
+
+      - name: Lag Xcode-prosjekt
+        run: xcodegen generate
+
+      - name: Bygg appen (usignert, SideStore signerer den)
+        run: |
+          xcodebuild -project XStopp.xcodeproj -scheme XStopp \
+            -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Pakk som .ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/XStopp.app Payload/
+          zip -qry XStopp.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XStopp
+          path: XStopp.ipa
+
+      - name: Legg ut under Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete siste -y --cleanup-tag || true
+          gh release create siste XStopp.ipa \
+            --target "$GITHUB_SHA" \
+            --title "XStopp (siste versjon)" \
+            --notes "Last ned XStopp.ipa på iPhonen og åpne den i SideStore."

@@ -1,0 +1,129 @@
+// ==UserScript==
+// @name         X: Ingen videoscrolling
+// @description  Se én video på X uten å kunne sveipe/scrolle videre til neste. Videoen går i loop i stedet for å hoppe til neste.
+// @version      1.0
+// @match        https://x.com/*
+// @match        https://mobile.x.com/*
+// @match        https://twitter.com/*
+// @match        https://mobile.twitter.com/*
+// @run-at       document-start
+// @inject-into  content
+// ==/UserScript==
+
+(function () {
+  'use strict';
+
+  // Den fullskjerms videofeeden på X. To varianter finnes:
+  // - nyere: [data-immersive-viewer] med en .snap-y-container som scroller
+  // - mobil: [data-testid="vss-scroll-view"] på /<bruker>/status/<id>/mediaviewer
+  const PAGER = '[data-immersive-viewer] .snap-y, [data-testid="vss-scroll-view"]';
+  const VIEWER_ROUTE = /^\/[A-Za-z0-9_]{1,20}\/status\/(\d+)\/mediaviewer\/?$/i;
+  const IGNORE = 'input, textarea, select, [contenteditable="true"], [role="slider"], [role="spinbutton"], [role="menu"]';
+  const KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ', 'j', 'k']);
+
+  // 1) Skru av selve scrollingen i videofeeden
+  const style = document.createElement('style');
+  style.textContent = `
+    [data-immersive-viewer] .snap-y,
+    [data-testid="vss-scroll-view"] {
+      overflow-y: hidden !important;
+      overscroll-behavior: none !important;
+    }
+  `;
+  // Ved document-start finnes ikke <html> alltid ennå, så vent på den
+  const addStyle = () => {
+    const root = document.head || document.documentElement;
+    if (root) root.appendChild(style);
+    return !!root;
+  };
+  if (!addStyle()) {
+    const mo = new MutationObserver(() => { if (addStyle()) mo.disconnect(); });
+    mo.observe(document, { childList: true, subtree: true });
+  }
+
+  const onViewerRoute = () => VIEWER_ROUTE.test(location.pathname);
+
+  function inVideoFeed(target) {
+    const el = target instanceof Element ? target : target && target.parentElement;
+    if (!el || el.closest(IGNORE)) return false;
+    // Kommentarfelt o.l. som åpnes oppå videoen skal fortsatt kunne scrolles
+    const dialog = el.closest('[role="dialog"]');
+    if (dialog && !dialog.querySelector('video')) return false;
+    return !!el.closest(PAGER) || onViewerRoute();
+  }
+
+  function block(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  // 2) Blokker loddrette sveip (mobil)
+  let startX = 0, startY = 0;
+  window.addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    if (t) { startX = t.clientX; startY = t.clientY; }
+  }, { capture: true, passive: true });
+
+  window.addEventListener('touchmove', (e) => {
+    const t = e.touches[0];
+    if (!t || e.touches.length > 1) return; // la zoom med to fingre være
+    const dx = Math.abs(t.clientX - startX);
+    const dy = Math.abs(t.clientY - startY);
+    if (dy > dx && inVideoFeed(e.target)) block(e);
+  }, { capture: true, passive: false });
+
+  // Noen sveip styres med pointer-hendelser i stedet for touch
+  let pStartX = 0, pStartY = 0;
+  window.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch') { pStartX = e.clientX; pStartY = e.clientY; }
+  }, { capture: true, passive: true });
+
+  window.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'touch') return;
+    const dx = Math.abs(e.clientX - pStartX);
+    const dy = Math.abs(e.clientY - pStartY);
+    if (dy > dx && inVideoFeed(e.target)) e.stopImmediatePropagation();
+  }, { capture: true, passive: true });
+
+  // 3) Blokker scrollhjul/styreflate (PC/Mac)
+  window.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) >= Math.abs(e.deltaX) && inVideoFeed(e.target)) block(e);
+  }, { capture: true, passive: false });
+
+  // 4) Blokker piltaster, j/k, Page Up/Down og mellomrom i feeden
+  window.addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (KEYS.has(key) && inVideoFeed(e.target)) block(e);
+  }, true);
+
+  // 5) Ingen automatisk hopp til neste video: loop i stedet
+  document.addEventListener('play', (e) => {
+    const v = e.target;
+    if (v instanceof HTMLVideoElement && inVideoFeed(v)) v.loop = true;
+  }, true);
+
+  window.addEventListener('ended', (e) => {
+    const v = e.target;
+    if (!(v instanceof HTMLVideoElement) || !inVideoFeed(v)) return;
+    e.stopImmediatePropagation(); // X bruker "ended" til å gå videre
+    v.currentTime = 0;
+    v.play().catch(() => {});
+  }, true);
+
+  // 6) Sikkerhetsnett: hvis X likevel bytter til en annen video i feeden
+  //    (ny status-id i adressen), gå tilbake.
+  let lockedId = null;
+  let lastBack = 0;
+  setInterval(() => {
+    const m = location.pathname.match(VIEWER_ROUTE);
+    if (!m) { lockedId = null; return; }
+    if (lockedId === null) { lockedId = m[1]; return; }
+    if (m[1] === lockedId) return;
+    const now = Date.now();
+    if (now - lastBack < 1500) return; // venter på at tilbake-hoppet skjer
+    if (now - lastBack < 4000) { lockedId = m[1]; return; } // virket ikke: gi opp, ingen evig løkke
+    lastBack = now;
+    history.back();
+  }, 300);
+})();

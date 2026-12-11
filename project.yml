@@ -1,0 +1,43 @@
+name: XStopp
+options:
+  bundleIdPrefix: no.andreas
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+targets:
+  XStopp:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes:
+          - noscroll.js
+          - Info.plist
+      - path: App/noscroll.js
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: no.andreas.xstopp
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: XStopp
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: For å ta bilder og video du vil poste.
+        NSMicrophoneUsageDescription: For å ta opp video du vil poste.
+        NSPhotoLibraryUsageDescription: For å velge bilder og video du vil poste.
+        NSPhotoLibraryAddUsageDescription: For å lagre bilder og video fra X.
+        ITSAppUsesNonExemptEncryption: false
+    scheme: {}
