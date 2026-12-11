@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         X: Ingen videoscrolling
-// @description  Se én video på X uten å kunne sveipe/scrolle videre til neste. Videoen går i loop i stedet for å hoppe til neste.
-// @version      1.1
+// @name         X: Ingen videoscrolling og reklame
+// @description  Se én video på X uten å kunne sveipe/scrolle videre til neste. Videoen går i loop i stedet for å hoppe til neste. Skjuler også reklame.
+// @version      1.2
 // @match        https://x.com/*
 // @match        https://mobile.x.com/*
 // @match        https://twitter.com/*
@@ -143,4 +143,70 @@
     lastBack = now;
     history.back();
   }, 300);
+  // 7) Skjul reklame (promoterte innlegg og trender)
+  const PROMOTED_PATH = 'M19.498 3h-15c-1.381 0-2.5 1.12-2.5 2.5v13c0 1.38 1.119 2.5 2.5 2.5h15c1.381 0 2.5-1.12 2.5-2.5v-13c0-1.38-1.119-2.5-2.5-2.5zm-3.502 12h-2v-3.59l-5.293 5.3-1.414-1.42L12.581 10H8.996V8h7v7z';
+  const ITEM = '[data-testid="cellInnerDiv"], li[data-index]';
+  const adStyle = document.createElement('style');
+  adStyle.textContent = `
+    .xstopp-ad { height: 1px !important; min-height: 1px !important; overflow: hidden !important; }
+    .xstopp-ad > * { display: none !important; }
+    [data-testid="trend"]:has(path[d="${PROMOTED_PATH}"]),
+    [data-navigation-stop]:has([data-icon="icon-promoted-square-fill"]) { display: none !important; }
+  `;
+  const addAdStyle = () => {
+    const root = document.head || document.documentElement;
+    if (root) root.appendChild(adStyle);
+    return !!root;
+  };
+  if (!addAdStyle()) {
+    const mo2 = new MutationObserver(() => { if (addAdStyle()) mo2.disconnect(); });
+    mo2.observe(document, { childList: true, subtree: true });
+  }
+
+  // Leter i Reacts interne data etter merket "promoted" (virker inne i XStopp-appen)
+  function promotedInReact(article) {
+    const key = Object.keys(article).find((k) => k.startsWith('__reactFiber$'));
+    let fiber = key ? article[key] : null;
+    for (let depth = 0; fiber && depth < 50; fiber = fiber.return, depth++) {
+      if (fiber.stateNode && fiber.stateNode.matches && fiber.stateNode.matches(ITEM)) break;
+      for (const props of [fiber.memoizedProps, fiber.alternate && fiber.alternate.memoizedProps]) {
+        if (props && props.promotion && props.promotion.type === 'promoted') return true;
+      }
+    }
+    return false;
+  }
+
+  function isAd(article) {
+    if (article.closest('[data-testid="placementTracking"]') ||
+        article.querySelector('[data-testid="placementTracking"]')) return true;
+    const body = article.querySelector(':scope > article') || article;
+    // "Annonse"-merket er en lenke til profilen rett ved siden av ...-knappen
+    const disclosure = body.querySelector('a[href]:has(+ button use[href="#icon-more-dots-hor"])');
+    if (disclosure && /^\/[A-Za-z0-9_]{1,20}$/.test(disclosure.getAttribute('href') || '')) return true;
+    // Betalt «boost»
+    if (body.querySelector(':scope > :is(span, button) [data-icon="icon-rocket"]')) return true;
+    try { return promotedInReact(article); } catch (e) { return false; }
+  }
+
+  function scanAds() {
+    for (const article of document.querySelectorAll('article')) {
+      if (article.parentElement && article.parentElement.closest('article')) continue; // sitat inni et innlegg
+      const item = article.closest(ITEM);
+      if (!item) continue;
+      item.classList.toggle('xstopp-ad', isAd(article));
+    }
+  }
+
+  let adTimer = null;
+  const scheduleScan = () => {
+    if (adTimer) return;
+    adTimer = setTimeout(() => { adTimer = null; scanAds(); }, 200);
+  };
+  const startAdObserver = () => {
+    if (!document.body) return false;
+    new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true });
+    scheduleScan();
+    return true;
+  };
+  if (!startAdObserver()) document.addEventListener('DOMContentLoaded', startAdObserver);
 })();
