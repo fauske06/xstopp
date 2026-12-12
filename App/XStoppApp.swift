@@ -45,6 +45,8 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     override var prefersStatusBarHidden: Bool { true }
     private var themeObservation: NSKeyValueObservation?
+    /// Settes når vi har sett at du er innlogget i denne økten (så utlogging også lagres)
+    private var sawLoginThisSession = false
     private let homeURL = URL(string: "https://x.com/home")!
 
     /// Domener som åpnes inne i appen. Alt annet åpnes i et Safari-vindu oppå.
@@ -103,7 +105,12 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
             self.view.window?.overrideUserInterfaceStyle = Self.isDark(color) ? .dark : .light
         }
 
-        webView.load(URLRequest(url: homeURL))
+        // Lagre innloggingen når appen går i bakgrunnen
+        NotificationCenter.default.addObserver(self, selector: #selector(backupLogin),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
+
+        // Legg tilbake lagret innlogging før x.com lastes, hvis den mangler
+        restoreLoginThenLoad()
     }
 
     // MARK: - Sidestørrelse
@@ -224,6 +231,45 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     }
 
     // Last siden på nytt hvis nettleserprosessen krasjer i bakgrunnen
+    // MARK: - Holde deg innlogget
+
+    private func restoreLoginThenLoad() {
+        let store = webView.configuration.websiteDataStore.httpCookieStore
+        store.getAllCookies { [weak self] existing in
+            guard let self else { return }
+            if CookieVault.hasLogin(existing) {
+                self.sawLoginThisSession = true
+                self.webView.load(URLRequest(url: self.homeURL))
+                return
+            }
+            let saved = CookieVault.load()
+            let group = DispatchGroup()
+            for cookie in saved {
+                group.enter()
+                store.setCookie(cookie) { group.leave() }
+            }
+            group.notify(queue: .main) {
+                self.webView.load(URLRequest(url: self.homeURL))
+            }
+        }
+    }
+
+    @objc private func backupLogin() {
+        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+            guard let self else { return }
+            if CookieVault.hasLogin(cookies) {
+                self.sawLoginThisSession = true
+                CookieVault.save(cookies)
+            } else if self.sawLoginThisSession {
+                CookieVault.save(cookies) // du har logget ut: glem innloggingen
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        backupLogin()
+    }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         webView.reload()
     }
