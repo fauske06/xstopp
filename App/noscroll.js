@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X: Ingen videoscrolling og reklame
 // @description  Se én video på X uten å kunne sveipe/scrolle videre til neste. Videoen går i loop i stedet for å hoppe til neste. Skjuler også reklame, og gjemmer menyer og knapper ved scrolling.
-// @version      1.3
+// @version      1.4
 // @match        https://x.com/*
 // @match        https://mobile.x.com/*
 // @match        https://twitter.com/*
@@ -228,9 +228,20 @@
     '[data-testid="FloatingActionButtons_Tweet_Button"]',
   ].join(', ');
   const CHROME_TOP = [
-    'main [role="status"]:has(button[aria-keyshortcuts="."])',
+    '[role="status"]:has(button[aria-keyshortcuts="."])',
+    'button[aria-keyshortcuts="."]',
     '[data-testid="pillLabel"]',
   ].join(', ');
+  // «Nye innlegg»-boblen: liten knapp øverst med profilbilder og teksten «posted»
+  const PILL_TEXT = /\b(posted|postet|publiserte|har lagt ut)\b/i;
+  function isNewPostsPill(el) {
+    if (el.closest('article')) return false;
+    const text = (el.textContent || '').trim();
+    if (!text || text.length > 40 || !PILL_TEXT.test(text)) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0 || r.height > 80 || r.width > window.innerWidth * 0.85) return false;
+    return r.top < window.innerHeight * 0.4;
+  }
   const chromeStyle = document.createElement('style');
   chromeStyle.textContent = `
     .xstopp-chrome-bottom, .xstopp-chrome-top {
@@ -273,6 +284,9 @@
   function markChrome() {
     for (const el of document.querySelectorAll(CHROME_BOTTOM)) chromeTarget(el).classList.add('xstopp-chrome-bottom');
     for (const el of document.querySelectorAll(CHROME_TOP)) el.classList.add('xstopp-chrome-top');
+    for (const el of document.querySelectorAll('button, [role="button"]')) {
+      if (!el.classList.contains('xstopp-chrome-top') && isNewPostsPill(el)) el.classList.add('xstopp-chrome-top');
+    }
   }
 
   function setChromeHidden(hidden) {
